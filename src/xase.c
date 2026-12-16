@@ -138,6 +138,14 @@ typedef struct {
     size_t info, end;
 } fence;
 
+static bool info_is_xase(const char *s, const fence *f)
+{
+    size_t i = f->info;
+    return f->end - i >= 4 && s[i] == 'x' && s[i + 1] == 'a' &&
+           s[i + 2] == 's' && s[i + 3] == 'e' &&
+           (f->end - i == 4 || is_ws(s[i + 4]));
+}
+
 /* [b, e) がコードブロックの区切りなら true。 */
 static bool read_fence(const char *s, size_t b, size_t e, fence *f)
 {
@@ -153,18 +161,12 @@ static bool read_fence(const char *s, size_t b, size_t e, fence *f)
     while (e > k && is_ws(s[e - 1])) e--;
     f->info = k;
     f->end = e;
-    if (f->ch == '`')
+    /* CommonMark では、後ろに ` があればコードブロックではない。ただし xase なら、
+     * 本文が黙って消えないよう、開始行とみなしてキーの誤りにする。 */
+    if (f->ch == '`' && !info_is_xase(s, f))
         for (; k < e; k++)
             if (s[k] == '`') return false;
     return true;
-}
-
-static bool info_is_xase(const char *s, const fence *f)
-{
-    size_t i = f->info;
-    return f->end - i >= 4 && s[i] == 'x' && s[i + 1] == 'a' &&
-           s[i + 2] == 's' && s[i + 3] == 'e' &&
-           (f->end - i == 4 || is_ws(s[i + 4]));
 }
 
 static bool closes(const fence *f, const fence *open, bool strict)

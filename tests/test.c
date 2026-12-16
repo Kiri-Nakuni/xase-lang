@@ -240,7 +240,8 @@ static void structure_tests(void)
         {"\t```xase a\n```\n", XASE_E_FENCE_FORM, 1},
         {"~~~xase a\n~~~\n", XASE_E_FENCE_FORM, 1},
         {"```xase\n```\n", XASE_E_KEY, 1},
-        {"```xase 鍵\n```\n", XASE_E_KEY, 1}};
+        {"```xase 鍵\n```\n", XASE_E_KEY, 1},
+        {"a\n```xase a`b\n```\n\n```xase c\n```\n", XASE_E_KEY, 2}};
 
     s.p = src;
     s.n = sizeof src - 1;

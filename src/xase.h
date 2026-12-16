@@ -5,13 +5,16 @@
  * - メモリーを確保しない。グローバルな可変状態を持たない。
  * - 返す文字列はすべて入力(または変数の値)の一部を指す。NUL 終端ではない。
  *   入力と変数の値は、結果を使い終わるまで保持すること。
- * - 規則は draft.md を参照。
+ * - 規則は spec.md を参照。
  */
 #ifndef XASE_H
 #define XASE_H
 
 #include <stdbool.h>
 #include <stddef.h>
+
+/* この実装が従う仕様(spec.md)の版 */
+#define XASE_SPEC_VERSION "0.1.0"
 
 #ifdef __cplusplus
 extern "C" {
