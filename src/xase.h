@@ -14,7 +14,10 @@
 #include <stddef.h>
 
 /* この実装が従う仕様(spec.md)の版 */
-#define XASE_SPEC_VERSION "0.1.0"
+#define XASE_SPEC_VERSION "0.2.0"
+
+/* 同時に開ける名前付き範囲の数 */
+#define XASE_MAX_RANGES 16
 
 #ifdef __cplusplus
 extern "C" {
@@ -51,7 +54,8 @@ typedef enum {
     XASE_E_RANGE_UNOPENED, /* 範囲に開始がない */
     XASE_E_RANGE_NESTED,   /* 同じ名前の範囲の重なり */
     XASE_E_RESERVED,       /* 予約された Markdown 記法 */
-    XASE_E_PAGE            /* ページの中に空行がある */
+    XASE_E_PAGE,           /* ページの中に空行がある */
+    XASE_E_RANGE_LIMIT     /* 同時に開いた範囲が XASE_MAX_RANGES 個を超えた */
 } xase_status;
 
 /* ---- 原稿 ---- */

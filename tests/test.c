@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "../src/xase.h"
 
@@ -161,7 +162,8 @@ static void reserved_tests(void)
         "[a]: b", "[^1]", "<b>x", "</b>", "<!-- x -->", "<http://a>", "[a[b]](c)"};
     static const char *const good[] = {
         "#a", "####### a", "-a", "1.5", "1986年", "1234567890. a", "a # b", "a - b",
-        "a | b", "~~", "[a]", "[a] (b)", "a [b]: c", "1 < 2", "<3", "<b", "a = b", "!a"};
+        "a | b", "~~", "[a]", "[a] (b)", "a [b]: c", "1 < 2", "<3", "<b", "a = b", "!a",
+        "[a[b]]: c", "a]: b", "[a] ](b)"};
     size_t i;
     char two[64];
     for (i = 0; i < sizeof bad / sizeof *bad; i++) {
@@ -279,6 +281,45 @@ static void structure_tests(void)
     }
 }
 
+/* 同じ並びをくり返した長いページ。後ろを読み直す実装だと、時間が2乗に伸びる。 */
+static void long_tests(void)
+{
+    static const struct { const char *unit; xase_status st; } pages[] = {
+        {"\\s{a}x\\e{a}", XASE_OK}, {"[a", XASE_OK}, {"[a]x", XASE_OK}, {"<a ", XASE_OK},
+        {"[a\n", XASE_OK}, {"[a[b]: ", XASE_OK}, {"{<a|[}", XASE_OK}, {"*a*b", XASE_OK}};
+    const size_t count = 100000;
+    size_t i, k;
+    for (i = 0; i < sizeof pages / sizeof *pages; i++) {
+        size_t n = strlen(pages[i].unit);
+        char *p = malloc(n * count);
+        xase_str s;
+        clock_t t;
+        if (!p) exit(1);
+        for (k = 0; k < count; k++) memcpy(p + k * n, pages[i].unit, n);
+        s.p = p;
+        s.n = n * count - (p[n * count - 1] == '\n');
+        t = clock();
+        CHECK(xase_parse_page(s, NULL, NULL, NULL, NULL, NULL) == pages[i].st);
+        if (clock() - t > 5 * CLOCKS_PER_SEC) fail(__LINE__, pages[i].unit, "linear time", "too slow");
+        free(p);
+    }
+}
+
+static void limit_tests(void)
+{
+    char in[512] = "", want[512] = "", t[16], x[16];
+    int i;
+    for (i = 0; i < 16; i++) { sprintf(t, "\\s{%d}", i); strcat(in, t); sprintf(t, "<+%d>", i); strcat(want, t); }
+    strcpy(x, "\\s{w}\\e{w}");
+    strcat(in, "{x}");
+    strcat(want, "!value:x;\\s{w}\\e{w}");
+    for (i = 0; i < 16; i++) { sprintf(t, "\\e{%d}", i); strcat(in, t); sprintf(t, "<-%d>", i); strcat(want, t); }
+    VAL(x, in, want); /* 16個は開ける。値の中の17個目は、値だけが文字どおりになる */
+    in[0] = 0;
+    for (i = 0; i < 17; i++) { sprintf(t, "\\s{%d}", i); strcat(in, t); }
+    BAD(in, XASE_E_RANGE_LIMIT, 10 * 5 + 6 * 6);
+}
+
 /* ---- 異常入力 ---- */
 
 static unsigned long seed = 12345;
@@ -293,7 +334,7 @@ static char *make(size_t *n)
     static const char *const bits[] = {
         "*", "**", "{", "}", "|", "^", "\\", "\\s{a}", "\\e{a}", "\\s{", "{x}", "{y}", "{u}",
         "\n", "\r\n", "\n\n", "```", "```xase a\n", "~~~", "a", "漢", "\xE3\x82\x99", "\xE2\x80\x8D",
-        "\xE6", "\xFF", "#", " ", "\t", "[", "](", "<", ">", "`", "-", "1. ", "{漢字|か|じ}", "{{x}|{y}}"};
+        "\xE6", "\xFF", "#", " ", "\t", "[", "]", "]:", "](", "\\s{b}", "\\e{b}", "<", ">", "`", "-", "1. ", "{漢字|か|じ}", "{{x}|{y}}"};
     char t[1024], *r;
     unsigned k = rnd(14);
     *n = 0;
@@ -389,6 +430,8 @@ int main(void)
     reserved_tests();
     value_tests();
     structure_tests();
+    limit_tests();
+    long_tests();
     fuzz(2000000);
     printf("%d cases, %d failures\n", cases, failures);
     return failures != 0;

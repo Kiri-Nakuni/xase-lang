@@ -202,6 +202,7 @@ static const char *message(xase_status st)
     case XASE_E_RANGE_UNCLOSED: return "範囲に終わり(\\e)がありません";
     case XASE_E_RANGE_UNOPENED: return "範囲に始まり(\\s)がありません";
     case XASE_E_RANGE_NESTED: return "同じ名前の範囲が重なっています";
+    case XASE_E_RANGE_LIMIT: return "同時に開ける範囲は16個までです";
     case XASE_E_RESERVED: return "本文では使えない Markdown です。文字として出すには \\ を付けてください";
     case XASE_E_PAGE: return "ページの中に空行があります";
     }

@@ -343,6 +343,14 @@ bool xase_page_next(xase_pages *pg, xase_str *page)
 
 /* ---- 本文 ---- */
 
+/* 文中の予約記法を、後ろを何度も読み直さずに見つけるための状態。 */
+typedef struct {
+    size_t done;   /* ここより前の記号は調べ終えた */
+    size_t depth;  /* 閉じていない [ の数 */
+    bool label;    /* 直前の角括弧が、行頭で開いた [ か */
+    bool no_gt;    /* done より後ろに > がない */
+} inline_state;
+
 /* 原稿の1ページ、または記法として読む値ひとつ。 */
 typedef struct frag {
     const char *s;
@@ -351,6 +359,7 @@ typedef struct frag {
     size_t up_pos;
     bool line_start;       /* 先頭が行頭か */
     bool em, strong;       /* 外側で開いている強調 */
+    inline_state q;
 } frag;
 
 typedef struct {
@@ -361,6 +370,8 @@ typedef struct {
     bool stopped;
     xase_str pend; /* まとめて知らせるために溜めた文字 */
     size_t pend_off;
+    const char *range[XASE_MAX_RANGES]; /* 開いている範囲の名前。開いた順 */
+    size_t ranges;
 } parser;
 
 static void send(parser *P, xase_event_type type, xase_str text, size_t off)
@@ -463,56 +474,64 @@ static bool reserved_line(const char *s, size_t n, size_t b)
     return table && bar && dash;
 }
 
-/* s[i] から始まる文中の予約記法なら true。 */
-static bool reserved_inline(const char *s, size_t n, size_t i)
+static void inline_init(inline_state *q)
 {
-    size_t k, depth;
-    char c = s[i], d = i + 1 < n ? s[i + 1] : '\0';
+    q->done = q->depth = 0;
+    q->label = q->no_gt = false;
+}
+
+/* s[i] で文中の予約記法だと分かれば true。リンクは ] で分かる。
+ * i は前から順に渡す。同じ場所を渡し直してもよい。 */
+static bool reserved_inline(const char *s, size_t n, size_t i, inline_state *q)
+{
+    size_t k;
+    char c = s[i], d;
+
+    if (c != '`' && c != '<' && c != '[' && c != ']') return false;
+    if (i < q->done) return false;
+    q->done = i + 1;
+    d = i + 1 < n ? s[i + 1] : '\0';
 
     if (c == '`') return true;
     if (c == '<') {
         if (!is_alpha(d) && d != '/' && d != '!' && d != '?' && d != '@')
             return false;
-        for (k = i + 1; k < n; k++)
+        for (k = i + 1; !q->no_gt && k < n; k++)
             if (s[k] == '>') return true;
+        q->no_gt = true;
         return false;
     }
-    if (c != '[') return false;
-    if (d == '^') return true;
-    for (k = i, depth = 0; k < n; k++) {
-        if (s[k] == '\\') { k++; continue; }
-        if (s[k] == '[') depth++;
-        else if (s[k] == ']' && --depth == 0) break;
+    if (c == '[') {
+        if (d == '^') return true;
+        for (k = i; k > 0 && s[k - 1] == ' '; k--) {}
+        q->label = k == 0 || s[k - 1] == '\n';
+        q->depth++;
+        return false;
     }
-    if (k + 1 >= n) return false;
-    if (s[k + 1] == '(' || s[k + 1] == '[') return true;
-    if (s[k + 1] != ':') return false;
-    for (k = i; k > 0 && s[k - 1] == ' '; k--) {}
-    return k == 0 || s[k - 1] == '\n';
+    if (q->depth == 0) return false;
+    if (d == '(' || d == '[' || (d == ':' && q->label)) return true;
+    q->depth--;
+    q->label = false;
+    return false;
 }
 
 /* ---- 名前付き範囲 ---- */
 
-/* [from, to) で name の開始か終了を探し、その文字('s' か 'e')を返す。
- * last なら最後のもの、でなければ最初のもの。なければ 0。 */
-static char find_range(const char *s, size_t from, size_t to, size_t n,
-                       xase_str name, bool last)
+/* open は \s{ の直後を指し、} で終わる。 */
+static bool same_range(const char *open, xase_str name)
 {
-    char found = 0;
-    size_t i = from;
-    while (i < to) {
-        xase_str m;
-        size_t end;
-        if (s[i] != '\\') { i++; continue; }
-        if (i + 2 < n && (s[i + 1] == 's' || s[i + 1] == 'e') &&
-            s[i + 2] == '{' && read_name(s, n, i + 3, &m, &end) &&
-            str_eq(m, name)) {
-            found = s[i + 1];
-            if (!last) return found;
-        }
-        i += 2;
-    }
-    return found;
+    size_t k;
+    for (k = 0; k < name.n; k++)
+        if (open[k] != name.p[k]) return false;
+    return open[k] == '}';
+}
+
+/* 開いている範囲のうち name の番号。なければ P->ranges。 */
+static size_t find_range(const parser *P, xase_str name)
+{
+    size_t k;
+    for (k = 0; k < P->ranges && !same_range(P->range[k], name); k++) {}
+    return k;
 }
 
 /* ---- ルビと縦中横の中 ---- */
@@ -521,7 +540,8 @@ typedef enum { IN_RUBY, IN_TCY } plain_ctx;
 
 /* 文字、エスケープ、変数だけを i から読み、区切りの位置を *end に入れる。
  * 区切りがなければ *end は n。 */
-static xase_status scan_plain(const char *s, size_t n, size_t i, plain_ctx ctx, size_t *end)
+static xase_status scan_plain(const char *s, size_t n, size_t i, plain_ctx ctx,
+                              inline_state *q, size_t *end)
 {
     while (i < n) {
         char c = s[i];
@@ -542,7 +562,7 @@ static xase_status scan_plain(const char *s, size_t n, size_t i, plain_ctx ctx, 
         }
         if (c == '}') return XASE_E_BRACE;
         if (c == '*' || c == '^' || newline(s, n, i)) return XASE_E_PLAIN;
-        if (reserved_inline(s, n, i)) return XASE_E_RESERVED;
+        if (reserved_inline(s, n, i, q)) return XASE_E_RESERVED;
         i++;
     }
     *end = i;
@@ -553,7 +573,9 @@ static xase_status scan_plain(const char *s, size_t n, size_t i, plain_ctx ctx, 
 static bool plain_value_ok(xase_str v, plain_ctx ctx)
 {
     size_t end;
-    return scan_plain(v.p, v.n, 0, ctx, &end) == XASE_OK && end == v.n;
+    inline_state q;
+    inline_init(&q);
+    return scan_plain(v.p, v.n, 0, ctx, &q, &end) == XASE_OK && end == v.n;
 }
 
 /* 変数の値に入りながら、1文字ずつ取り出す。 */
@@ -678,7 +700,7 @@ static void warn_values(parser *P, const char *s, size_t b, size_t e, plain_ctx 
 }
 
 /* s[at] の { から始まるルビ。値の中でも使えるが、その中の変数は展開しない。 */
-static xase_status parse_ruby(parser *P, const frag *f, size_t at, size_t *next,
+static xase_status parse_ruby(parser *P, frag *f, size_t at, size_t *next,
                               size_t off, size_t *err)
 {
     const char *s = f->s;
@@ -690,14 +712,14 @@ static xase_status parse_ruby(parser *P, const frag *f, size_t at, size_t *next,
     it_kind k;
     xase_lookup saved = P->lookup;
 
-    st = scan_plain(s, n, base, IN_RUBY, &base_end);
+    st = scan_plain(s, n, base, IN_RUBY, &f->q, &base_end);
     if (st != XASE_OK) { *err = base_end; return st; }
     if (base_end >= n || s[base_end] == '}') { *err = at; return XASE_E_BRACE; }
     if (base_end == base) { *err = at; return XASE_E_RUBY_EMPTY; }
 
     if (f->up) P->lookup = NULL;
     for (i = base_end; i < n && s[i] == '|'; i = end) {
-        st = scan_plain(s, n, i + 1, IN_RUBY, &end);
+        st = scan_plain(s, n, i + 1, IN_RUBY, &f->q, &end);
         if (st != XASE_OK) { *err = end; P->lookup = saved; return st; }
         readings++;
         if (P->sink && !plain_empty(P, s, i + 1, end, IN_RUBY)) all_empty = false;
@@ -731,7 +753,7 @@ static xase_status parse_ruby(parser *P, const frag *f, size_t at, size_t *next,
         iter_init(&it, s, base, base_end, IN_RUBY);
         while ((k = iter_next(P, &it, &t, &start)) != IT_END) {
             if (start && !first) {
-                (void)scan_plain(s, n, r + 1, IN_RUBY, &re);
+                (void)scan_plain(s, n, r + 1, IN_RUBY, &f->q, &re);
                 emit(P, XASE_RUBY_READING, none(), off);
                 emit_plain(P, s, r + 1, re, IN_RUBY, off);
                 emit(P, XASE_RUBY_NEXT, none(), off);
@@ -740,7 +762,7 @@ static xase_status parse_ruby(parser *P, const frag *f, size_t at, size_t *next,
             first = false;
             emit_item(P, k, t, off);
         }
-        (void)scan_plain(s, n, r + 1, IN_RUBY, &re);
+        (void)scan_plain(s, n, r + 1, IN_RUBY, &f->q, &re);
         emit(P, XASE_RUBY_READING, none(), off);
         emit_plain(P, s, r + 1, re, IN_RUBY, off);
     } else {
@@ -748,7 +770,7 @@ static xase_status parse_ruby(parser *P, const frag *f, size_t at, size_t *next,
         emit_plain(P, s, base, base_end, IN_RUBY, off);
         emit(P, XASE_RUBY_READING, none(), off);
         for (i = base_end; s[i] == '|'; i = re) {
-            (void)scan_plain(s, n, i + 1, IN_RUBY, &re);
+            (void)scan_plain(s, n, i + 1, IN_RUBY, &f->q, &re);
             emit_plain(P, s, i + 1, re, IN_RUBY, off);
         }
     }
@@ -757,12 +779,12 @@ static xase_status parse_ruby(parser *P, const frag *f, size_t at, size_t *next,
     return XASE_OK;
 }
 
-static xase_status parse_tcy(parser *P, const frag *f, size_t at, size_t *next,
+static xase_status parse_tcy(parser *P, frag *f, size_t at, size_t *next,
                              size_t off, size_t *err)
 {
     size_t end;
     xase_lookup saved = P->lookup;
-    xase_status st = scan_plain(f->s, f->n, at + 1, IN_TCY, &end);
+    xase_status st = scan_plain(f->s, f->n, at + 1, IN_TCY, &f->q, &end);
     if (st != XASE_OK) { *err = end; return st; }
     if (end >= f->n || end == at + 1) { *err = at; return XASE_E_TCY; }
     *next = end + 1;
@@ -795,13 +817,14 @@ static void emit_literal(parser *P, xase_str v, size_t off)
 }
 
 /* 再帰は「ページの中の値」の1段だけ。値の中の変数は展開しない。 */
-static xase_status parse_frag(parser *P, const frag *f, size_t *err)
+static xase_status parse_frag(parser *P, frag *f, size_t *err)
 {
     const char *s = f->s;
     size_t n = f->n, i = 0, next;
     char open[2] = {0, 0};
     size_t open_at[2] = {0, 0};
     size_t depth = 0;
+    const size_t base = P->ranges; /* これより前は、値の外側で開いた範囲 */
     xase_status st;
 
     if (n && f->line_start && reserved_line(s, n, 0)) { *err = 0; return XASE_E_RESERVED; }
@@ -831,20 +854,20 @@ static xase_status parse_frag(parser *P, const frag *f, size_t *err)
                 continue;
             }
             if (i + 2 < n && (s[i + 1] == 's' || s[i + 1] == 'e') && s[i + 2] == '{') {
-                char d;
-                bool opened;
+                size_t k;
                 if (!read_name(s, n, i + 3, &name, &next)) return XASE_E_RANGE_FORM;
-                opened = find_range(s, 0, i, n, name, true) == 's';
+                k = find_range(P, name);
                 if (s[i + 1] == 's') {
-                    if (opened || (f->up && find_range(f->up->s, 0, f->up_pos, f->up->n,
-                                                       name, true) == 's'))
+                    if (k < P->ranges) {
+                        if (k >= base) *err = (size_t)(P->range[k] - s) - 3;
                         return XASE_E_RANGE_NESTED;
-                    d = find_range(s, next, n, n, name, false);
-                    if (d == 's') return XASE_E_RANGE_NESTED;
-                    if (!d) return XASE_E_RANGE_UNCLOSED;
+                    }
+                    if (k == XASE_MAX_RANGES) return XASE_E_RANGE_LIMIT;
+                    P->range[P->ranges++] = name.p;
                     emit(P, XASE_RANGE_BEGIN, name, off);
                 } else {
-                    if (!opened) return XASE_E_RANGE_UNOPENED;
+                    if (k < base || k == P->ranges) return XASE_E_RANGE_UNOPENED;
+                    for (P->ranges--; k < P->ranges; k++) P->range[k] = P->range[k + 1];
                     emit(P, XASE_RANGE_END, name, off);
                 }
                 i = next;
@@ -900,7 +923,8 @@ static xase_status parse_frag(parser *P, const frag *f, size_t *err)
                     emit_literal(P, v, off);
                 } else if (v.n) {
                     frag g;
-                    parser probe = *P;
+                    const xase_sink sink = P->sink;
+                    const size_t ranges = P->ranges;
                     size_t ignored;
                     g.s = v.p;
                     g.n = v.n;
@@ -909,8 +933,12 @@ static xase_status parse_frag(parser *P, const frag *f, size_t *err)
                     g.line_start = i == 0 || s[i - 1] == '\n';
                     g.em = (depth > 0 && open[0] == 'e') || (depth > 1 && open[1] == 'e');
                     g.strong = (depth > 0 && open[0] == 's') || (depth > 1 && open[1] == 's');
-                    probe.sink = NULL;
-                    if (parse_frag(&probe, &g, &ignored) == XASE_OK) {
+                    inline_init(&g.q);
+                    P->sink = NULL;
+                    st = parse_frag(P, &g, &ignored);
+                    P->sink = sink;
+                    P->ranges = ranges;
+                    if (st == XASE_OK) {
                         (void)parse_frag(P, &g, &ignored);
                     } else {
                         emit(P, XASE_WARN_VALUE, name, off);
@@ -925,14 +953,19 @@ static xase_status parse_frag(parser *P, const frag *f, size_t *err)
             return XASE_E_BRACE;
 
         default:
-            if (reserved_inline(s, n, i)) return XASE_E_RESERVED;
+            if (reserved_inline(s, n, i, &f->q)) return XASE_E_RESERVED;
             emit_text(P, s + i, 1, off);
             i++;
         }
     }
-    if (depth && !P->stopped) {
+    if (P->stopped) return XASE_OK;
+    if (depth) {
         *err = open_at[depth - 1];
         return XASE_E_EM_UNCLOSED;
+    }
+    if (P->ranges > base) {
+        *err = (size_t)(P->range[base] - s) - 3;
+        return XASE_E_RANGE_UNCLOSED;
     }
     return XASE_OK;
 }
@@ -953,6 +986,7 @@ xase_status xase_parse_page(xase_str page,
     f.up_pos = 0;
     f.line_start = true;
     f.em = f.strong = false;
+    inline_init(&f.q);
 
     P.lookup = lookup;
     P.lookup_user = lookup_user;
@@ -961,6 +995,7 @@ xase_status xase_parse_page(xase_str page,
     P.stopped = false;
     P.pend = none();
     P.pend_off = 0;
+    P.ranges = 0;
 
     st = parse_frag(&P, &f, &err);
     if (st != XASE_OK) {
