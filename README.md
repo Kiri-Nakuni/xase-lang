@@ -2,9 +2,11 @@
 
 Xase(phase と読む)は、ゲームの台詞や地の文を Markdown の原稿に書き、キーで引けるようにする言語です。分岐や演出は持たず、本文だけを扱います。
 
-- [マニュアル](manual.md): 書き方と使い方
-- [仕様](spec.md): 規則(v0.2.0)
-- `src/`: 参照実装の中核。C99、動的なメモリー確保なし
+- [マニュアル](docs/manual.md): 書き方と使い方
+- [仕様](docs/spec.md): 規則(v0.2.0)
+- `c/`: 参照実装の中核。C99、動的なメモリー確保なし
+- `csharp/`: C# の実装。Unity でも使えるよう、1ファイルにまとめてある
+- `ts/`: TypeScript の実装。依存パッケージなしの1ファイル
 - `cli/`: `xase` コマンド
 
 ```sh
@@ -12,10 +14,18 @@ make
 make test
 ```
 
-`make test` には、AddressSanitizer を使える C コンパイラーと Python 3 が要ります。
+`make test` には、AddressSanitizer を使える C コンパイラーと Python 3 が要ります。ほかの言語の実装は、C の参照実装と同じ結果になるかを調べます。`make test-csharp` には .NET SDK 10、`make test-ts` には Node.js 22.18 以降が要ります。
 
 ## ライセンス
 
-[MIT](LICENSE-MIT)、[Apache-2.0](LICENSE-APACHE)、[zlib](LICENSE-ZLIB) のうち、好きなものを選べます。
+商用のゲームでも無料で使えます。[MIT](LICENSE-MIT)、[Apache-2.0](LICENSE-APACHE)、[zlib](LICENSE-ZLIB) のうち、どれか1つを選び、その条件に従ってください。3つすべてに従う必要はありません。
+
+迷ったら zlib を選んでください。ゲームに組み込むときの条件は次のとおりです。
+
+- ゲーム内や説明書へのクレジット表記は不要です(書いてもらえるとうれしいです)。
+- 自分が Xase を作ったと偽らないでください。
+- Xase のソースコードを配るときは、ライセンスの告知を残し、書き換えた場合はそのことを明記してください。
+
+これは要約です。正確な条件は各ライセンスの本文を見てください。
 
 SPDX-License-Identifier: `MIT OR Apache-2.0 OR Zlib`

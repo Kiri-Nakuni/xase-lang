@@ -1,11 +1,31 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 OR Zlib */
-/* 中核の単体テストと、乱数による異常入力テスト。 */
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0 OR Zlib
+ * Copyright (c) 2026 The Xase contributors
+ * https://github.com/Kiri-Nakuni/xase-lang
+ *
+ * LICENSE NOTICE
+ * [English] Free to use, including in commercial games. Choose any one of the MIT,
+ *   Apache-2.0, or zlib licenses and follow its terms. If unsure, choose zlib: no
+ *   credit is required in your game. Do not remove this notice from the source.
+ * [日本語] 商用のゲームでも無料で使えます。MIT、Apache-2.0、zlib のどれか1つを選び、
+ *   その条件に従ってください。迷ったら zlib を選べば、ゲーム内のクレジット表記は不要です。
+ *   ソースコードからこの告知を消さないでください。
+ * [简体中文] 可免费使用，包括用于商业游戏。请从 MIT、Apache-2.0、zlib 中任选一个许可证，
+ *   并遵守其条款。如果不确定，可选择 zlib：无需在游戏中署名。请勿从源代码中删除本声明。
+ * [한국어] 상업용 게임에서도 무료로 사용할 수 있습니다. MIT, Apache-2.0, zlib 중 하나를 골라
+ *   그 조건을 따라 주세요. 잘 모르겠다면 zlib을 고르세요. 게임 안에 크레딧을 표시하지 않아도
+ *   됩니다. 소스 코드에서 이 고지를 삭제하지 마세요.
+ *
+ * The full license texts prevail over this summary: LICENSE-MIT, LICENSE-APACHE, LICENSE-ZLIB.
+ */
+/* 中核の単体テストと、乱数による異常入力テスト。
+ * --vectors [回数 [種]] を付けると、ほかの言語の実装と比べるための入力と正解を出力する。 */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-#include "../src/xase.h"
+#include "../xase.h"
 
 static int failures, cases;
 
@@ -42,9 +62,102 @@ static xase_value look(void *user, xase_str name, xase_str *v)
     else if (name.p[0] == 'n') s = "太郎";
     else if (name.p[0] == 'r') s = "たろう";
     else return XASE_UNDEFINED;
+    if (!s) return XASE_UNDEFINED;
     v->p = s;
     v->n = strlen(s);
     return name.p[0] == 'p' ? XASE_LITERAL : XASE_MARKUP;
+}
+
+/* ---- ほかの言語の実装と比べるための出力 ----
+ * 1行に1項目で、項目の中の欄はタブで区切る。\\ \t \n \r はエスケープする。
+ *   V 変数名 markup|literal 値      次からの P で使う値。P を1つ読んだら捨てる
+ *   P ページ                        ページを解析する
+ *   E 種類の番号 位置 文字          要素。隣り合う TEXT は1つにまとめてある
+ *   R 状態の番号 位置               P の結果。誤りなら、位置は誤りの場所
+ *   S 原稿                          原稿を読む
+ *   B 行番号 キー 本文              ブロック
+ *   G ページ                        直前の B の本文を分けたもの
+ *   R 状態の番号 行番号             S の結果。最後まで読めれば 1 0
+ * 位置は、UTF-8 のバイト数で数える。 */
+static bool dumping;
+
+static void put(const char *p, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++) {
+        if (p[i] == '\\') fputs("\\\\", stdout);
+        else if (p[i] == '\t') fputs("\\t", stdout);
+        else if (p[i] == '\n') fputs("\\n", stdout);
+        else if (p[i] == '\r') fputs("\\r", stdout);
+        else putchar(p[i]);
+    }
+}
+
+static bool dump_event(void *user, const xase_event *ev)
+{
+    bool *text = user; /* 直前が TEXT か */
+    if (!*text || ev->type != XASE_TEXT) {
+        if (*text) putchar('\n');
+        printf("E\t%d\t%lu\t", (int)ev->type, (unsigned long)ev->offset);
+    }
+    put(ev->text.p, ev->text.n);
+    *text = ev->type == XASE_TEXT;
+    if (!*text) putchar('\n');
+    return true;
+}
+
+static void dump_page(xase_str page, xase_lookup f, void *user)
+{
+    static const char *const names[] = {"x", "y", "p", "z", "n", "r"};
+    size_t i, off = 0;
+    bool text = false;
+    xase_status st;
+    for (i = 0; i < sizeof names / sizeof *names; i++) {
+        xase_str name, v;
+        xase_value k;
+        name.p = names[i];
+        name.n = 1;
+        k = f(user, name, &v);
+        if (k == XASE_UNDEFINED) continue;
+        printf("V\t%s\t%s\t", names[i], k == XASE_LITERAL ? "literal" : "markup");
+        put(v.p, v.n);
+        putchar('\n');
+    }
+    fputs("P\t", stdout);
+    put(page.p, page.n);
+    putchar('\n');
+    st = xase_parse_page(page, f, user, dump_event, &text, &off);
+    printf("%sR\t%d\t%lu\n", text ? "\n" : "", (int)st, (unsigned long)off);
+}
+
+static void dump_source(xase_str src)
+{
+    xase_scanner sc;
+    xase_block b;
+    xase_pages pg;
+    xase_str page, word;
+    xase_status st;
+    fputs("S\t", stdout);
+    put(src.p, src.n);
+    putchar('\n');
+    xase_scan_init(&sc, xase_skip_bom(src));
+    while ((st = xase_scan_next(&sc, &b)) == XASE_OK) {
+        size_t pos = 0;
+        bool first = true;
+        printf("B\t%lu\t", (unsigned long)b.line);
+        for (; xase_key_next(b.key, &pos, &word); first = false)
+            printf("%s%.*s", first ? "" : " ", (int)word.n, word.p);
+        putchar('\t');
+        put(b.body.p, b.body.n);
+        putchar('\n');
+        xase_pages_init(&pg, b.body);
+        while (xase_page_next(&pg, &page)) {
+            fputs("G\t", stdout);
+            put(page.p, page.n);
+            putchar('\n');
+        }
+    }
+    printf("R\t%d\t%lu\n", (int)st, (unsigned long)sc.err_line);
 }
 
 static void fail(int line, const char *in, const char *want, const char *got)
@@ -63,6 +176,7 @@ static void ok_(int line, const char *in, const char *want)
     t.n = 0;
     page.p = in;
     page.n = strlen(in);
+    if (dumping) { dump_page(page, look, NULL); return; }
     st = xase_parse_page(page, look, NULL, record, &t, &off);
     t.s[t.n] = 0;
     if (st != XASE_OK) {
@@ -83,6 +197,7 @@ static void bad_(int line, const char *in, xase_status want, size_t at)
     t.n = 0;
     page.p = in;
     page.n = strlen(in);
+    if (dumping) { dump_page(page, look, NULL); return; }
     st = xase_parse_page(page, look, NULL, record, &t, &off);
     if (st != want || off != at || t.n) {
         char w[64], g[64];
@@ -97,7 +212,7 @@ static void bad_(int line, const char *in, xase_status want, size_t at)
 /* x に値を入れて解析する */
 #define VAL(v, in, want) (markup = (v), ok_(__LINE__, in, want))
 #define LIT(v, in, want) (literal = (v), ok_(__LINE__, in, want))
-#define CHECK(c) (cases++, (c) ? (void)0 : fail(__LINE__, #c, "true", "false"))
+#define CHECK(c) (cases++, (dumping || (c)) ? (void)0 : fail(__LINE__, #c, "true", "false"))
 
 static void inline_tests(void)
 {
@@ -171,12 +286,14 @@ static void reserved_tests(void)
         cases++;
         p.p = bad[i];
         p.n = strlen(bad[i]);
-        if (xase_parse_page(p, NULL, NULL, NULL, NULL, NULL) != XASE_E_RESERVED)
+        if (dumping) dump_page(p, look, NULL);
+        else if (xase_parse_page(p, NULL, NULL, NULL, NULL, NULL) != XASE_E_RESERVED)
             fail(__LINE__, bad[i], "reserved", "other");
         sprintf(two, "x\n%s", bad[i]);
         p.p = two;
         p.n = strlen(two);
-        if (xase_parse_page(p, NULL, NULL, NULL, NULL, NULL) != XASE_E_RESERVED)
+        if (dumping) dump_page(p, look, NULL);
+        else if (xase_parse_page(p, NULL, NULL, NULL, NULL, NULL) != XASE_E_RESERVED)
             fail(__LINE__, two, "reserved", "other");
     }
     for (i = 0; i < sizeof good / sizeof *good; i++) OK(good[i], good[i]);
@@ -247,6 +364,7 @@ static void structure_tests(void)
 
     s.p = src;
     s.n = sizeof src - 1;
+    if (dumping) dump_source(s);
     k.p = "main E1";
     k.n = 7;
     CHECK(xase_find(s, k, &b) == XASE_OK);
@@ -274,6 +392,7 @@ static void structure_tests(void)
         cases++;
         s.p = bad[i].s;
         s.n = strlen(bad[i].s);
+        if (dumping) { dump_source(s); continue; }
         xase_scan_init(&sc, s);
         while ((st = xase_scan_next(&sc, &b)) == XASE_OK) {}
         if (st != bad[i].st || sc.err_line != bad[i].line) fail(__LINE__, bad[i].s, "error", "other");
@@ -334,12 +453,14 @@ static char *make(size_t *n)
     static const char *const bits[] = {
         "*", "**", "{", "}", "|", "^", "\\", "\\s{a}", "\\e{a}", "\\s{", "{x}", "{y}", "{u}",
         "\n", "\r\n", "\n\n", "```", "```xase a\n", "~~~", "a", "漢", "\xE3\x82\x99", "\xE2\x80\x8D",
-        "\xE6", "\xFF", "#", " ", "\t", "[", "]", "]:", "](", "\\s{b}", "\\e{b}", "<", ">", "`", "-", "1. ", "{漢字|か|じ}", "{{x}|{y}}"};
+        "\xE6", "\xFF", "#", " ", "\t", "[", "]", "]:", "](", "\\s{b}", "\\e{b}", "<", ">", "`", "-", "1. ", "{漢字|か|じ}", "{{x}|{y}}",
+        "{p}", "^", "𠮷", "\xF3\xA0\x84\x80", "{{x}𠮷|か|じ}"};
     char t[1024], *r;
     unsigned k = rnd(14);
     *n = 0;
     while (k--) {
         const char *b = bits[rnd(sizeof bits / sizeof *bits)];
+        if (dumping && (b[0] == '\xE6' || b[0] == '\xFF') && !b[1]) continue; /* UTF-8 として不正 */
         memcpy(t + *n, b, strlen(b));
         *n += strlen(b);
     }
@@ -356,6 +477,8 @@ static xase_value fuzz_look(void *user, xase_str name, xase_str *v)
     values *w = user;
     unsigned k = name.n && name.p[0] == 'x' ? 0 : 1;
     if (name.n && name.p[0] == 'u') return XASE_UNDEFINED;
+    if (dumping && (name.n != 1 || name.p[0] < 'p')) return XASE_UNDEFINED; /* 出力しない名前 */
+    if (name.n && name.p[0] == 'p') { *v = w->v[2]; return XASE_LITERAL; }
     if (w->unstable) k = rnd(4);
     *v = w->v[k];
     return w->unstable && rnd(3) == 0 ? XASE_LITERAL : XASE_MARKUP;
@@ -424,8 +547,39 @@ static void fuzz(unsigned long rounds)
     printf("fuzz: %lu rounds, %lu pages parsed\n", rounds, parsed);
 }
 
-int main(void)
+static void random_vectors(unsigned long rounds)
 {
+    while (rounds--) {
+        values w;
+        char *in[5];
+        size_t i;
+        xase_str src;
+        w.unstable = false;
+        for (i = 0; i < 4; i++) {
+            in[i] = make(&w.v[i].n);
+            w.v[i].p = in[i];
+        }
+        in[4] = make(&src.n);
+        src.p = in[4];
+        dump_page(src, fuzz_look, &w);
+        dump_source(src);
+        for (i = 0; i < 5; i++) free(in[i]);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1 && strcmp(argv[1], "--vectors") == 0) {
+        dumping = true;
+        if (argc > 3) seed = strtoul(argv[3], NULL, 10);
+        inline_tests();
+        reserved_tests();
+        value_tests();
+        structure_tests();
+        limit_tests();
+        random_vectors(argc > 2 ? strtoul(argv[2], NULL, 10) : 100000);
+        return ferror(stdout) || fflush(stdout) != 0;
+    }
     inline_tests();
     reserved_tests();
     value_tests();

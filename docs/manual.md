@@ -169,7 +169,7 @@ xase tie -o tied/100-main.xase.md scenario/*.xase.md
 
 ## C から使う
 
-ゲームに組み込むのは `src/xase.c` と `src/xase.h` だけです。動的なメモリー確保をしないので、マイコンにも組み込めるように作ってあります(実機では未確認)。
+ゲームに組み込むのは `c/xase.c` と `c/xase.h` だけです。動的なメモリー確保をしないので、マイコンにも組み込めるように作ってあります(実機では未確認)。
 
 次の例は、tangle の出力からキーを探し、ページごとに表示します。
 
@@ -253,3 +253,109 @@ xase_status find_text(const xase_str *files, size_t n, xase_str key, xase_block 
 - 翻訳やパッチを作る人には、配布する前に `xase check` を実行し、`xase tangle` の出力を配布してもらってください。
 - 検査していないファイルが使われることもあります。`xase_parse_page` がエラーを返したら、同梱の原稿の同じキーを表示すると安全です。
 - 翻訳者には tangle の出力を渡してください。訳す本文とキーがそろっています。前後の状況も伝えたいなら tie の出力を渡します。ト書きや制作メモも見えるので、渡す前に内容を確かめてください。
+
+## C# から使う
+
+`csharp/Xase.cs` を、Unity なら `Assets` の下に、ほかの .NET ならプロジェクトに入れます。ほかのファイルやネイティブライブラリーは要りません。C# 7.2 以降と .NET Standard 2.1 でコンパイルできます(Unity の中での動作と IL2CPP は未確認)。
+
+次の例は、tangle の出力を読み込み、TextMesh Pro のタグを付けた文字列をページごとに作ります。本文の `<` は、タグとして読まれないように `<noparse>` で囲みます。
+
+```csharp
+using System.Collections.Generic;
+using System.Text;
+using Xase;
+
+public sealed class Dialogue
+{
+    private readonly XaseScenario scenario;
+    private readonly string player;
+
+    // source は tangle の出力。Unity なら TextAsset の text を渡す。
+    public Dialogue(string source, string player)
+    {
+        scenario = XaseScenario.Load(source);
+        this.player = player;
+    }
+
+    // 変数の値を返す。プレイヤーの入力は Literal で渡す。
+    private XaseValue Lookup(string name) =>
+        name == "name" ? XaseValue.Literal(player) : XaseValue.Undefined;
+
+    public List<string> Pages(string key)
+    {
+        var pages = new List<string>();
+        if (!scenario.TryGet(key, out string body)) return pages; // 未執筆
+        foreach (string page in XaseText.SplitPages(body))
+        {
+            var sb = new StringBuilder();
+            foreach (XaseEvent e in XaseText.ParsePage(page, Lookup))
+            {
+                switch (e.Type)
+                {
+                    case XaseEventType.Text:        sb.Append(e.Text.Replace("<", "<noparse><</noparse>")); break;
+                    case XaseEventType.Var:         sb.Append('{').Append(e.Text).Append('}'); break;
+                    case XaseEventType.Break:       sb.Append('\n'); break;
+                    case XaseEventType.StrongBegin: sb.Append("<b>"); break;
+                    case XaseEventType.StrongEnd:   sb.Append("</b>"); break;
+                    case XaseEventType.RubyReading: sb.Append('('); break;
+                    case XaseEventType.RubyNext:
+                    case XaseEventType.RubyEnd:     sb.Append(')'); break;
+                }
+            }
+            pages.Add(sb.ToString());
+        }
+        return pages;
+    }
+}
+```
+
+- 原稿や本文に誤りがあると `XaseException` が投げられます。例外を使いたくないときは、`XaseText.TryParsePage` で誤りの種類を受け取れます。
+- Unity はファイル名の最後の拡張子で種類を決めるので、`.xase.md` のまま `TextAsset` として読み込めます。
+- 1ページを解析している間、同じ変数には同じ値を返してください。
+- 検査、tangle、tie はできません。`xase` コマンドを使ってください。
+
+## TypeScript から使う
+
+`ts/xase.ts` をプロジェクトに入れます。npm の依存パッケージは要りません。ブラウザーでも Node.js でも使えます。
+
+次の例は、tangle の出力からキーを探し、ページごとに HTML の要素を作ります。
+
+```ts
+import { Scenario, parsePage, splitPages } from "./xase";
+import type { Value } from "./xase";
+
+export function render(source: string, key: string, player: string): HTMLElement[] {
+  // 変数の値を返す。プレイヤーの入力は literal で渡す。
+  const lookup = (name: string): Value => (name === "name" ? { literal: player } : undefined);
+
+  const body = new Scenario(source).get(key);
+  if (body === undefined) return []; // 未執筆
+  return splitPages(body).map((page) => {
+    const root = document.createElement("p");
+    let at: HTMLElement = root;
+    const open = (tag: string) => { at = at.appendChild(document.createElement(tag)); };
+    const close = () => { at = at.parentElement!; };
+    for (const e of parsePage(page, lookup)) {
+      switch (e.type) {
+        case "text": at.append(e.text); break;
+        case "var": at.append(`{${e.text}}`); break;
+        case "break": open("br"); close(); break;
+        case "em-begin": open("em"); break;
+        case "strong-begin": open("strong"); break;
+        case "ruby-begin": open("ruby"); break;
+        case "ruby-reading": open("rt"); break;
+        case "ruby-next": close(); break;
+        case "ruby-end": close(); close(); break;
+        case "em-end":
+        case "strong-end": close(); break;
+      }
+    }
+    return root;
+  });
+}
+```
+
+- 原稿や本文に誤りがあると `XaseError` が投げられます。本文の誤りを例外にしたくないときは `tryParsePage` を使います。
+- `Scenario` は読み込むたびに原稿全体を調べます。実際のゲームでは、一度作ったものを使い回してください。
+- 1ページを解析している間、同じ変数には同じ値を返してください。
+- 検査、tangle、tie はできません。`xase` コマンドを使ってください。
