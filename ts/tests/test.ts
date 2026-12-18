@@ -17,7 +17,7 @@
 //
 // The full license texts prevail over this summary: LICENSE-MIT, LICENSE-APACHE, LICENSE-ZLIB.
 
-// TypeScript 実装のテスト。C の参照実装の結果(build/test --vectors)を標準入力から読み、照合する。
+// TypeScript 実装のテスト。C の参照実装の結果(tests/vectors.txt か build/test --vectors の出力)を標準入力から読み、照合する。
 // 入力の形式は c/tests/test.c を参照。
 import { createInterface } from "node:readline";
 import { MAX_RANGES, Scenario, XaseError, parsePage, splitPages, tryParsePage } from "../xase.ts";

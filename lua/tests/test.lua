@@ -18,7 +18,7 @@
 -- The full license texts prevail over this summary: LICENSE-MIT, LICENSE-APACHE, LICENSE-ZLIB.
 
 
--- Lua 実装のテスト。C の参照実装の結果(build/test --vectors)を読み、照合する。
+-- Lua 実装のテスト。C の参照実装の結果(tests/vectors.txt か build/test --vectors の出力)を読み、照合する。
 -- 入力の形式は c/tests/test.c を参照。
 -- io がある処理系は標準入力から、Luau は build/vectors.luau(make test-lua が作る)から読む。
 

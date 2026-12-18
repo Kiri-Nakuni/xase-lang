@@ -26,37 +26,50 @@ build/test: c/tests/test.c c/xase.c c/xase.h | build
 test: build/test build/xase-san
 	build/test
 	python3 cli/tests/cli.py build/xase-san
+	$(MAKE) --no-print-directory check-vectors
 
-# .NET SDK が要る。C の参照実装と同じ結果になるかを調べる
-test-csharp: build/test
-	build/test --vectors > build/vectors.txt
+# 照合用のベクトル tests/vectors.txt。単体テストの入力すべてと、乱数で作った100万件のうち
+# 先頭2000件と結果の形が新しいものを収める。参照実装の解析結果を変えたら作り直す
+VECTORS = build/test --vectors 1000000 | python3 tests/vectors.py build/vectors-head.txt 2000
+
+vectors: build/test
+	build/test --vectors 0 > build/vectors-head.txt
+	$(VECTORS) > tests/vectors.txt
+
+check-vectors: build/test
+	build/test --vectors 0 > build/vectors-head.txt
+	$(VECTORS) > build/vectors-check.txt
+	cmp build/vectors-check.txt tests/vectors.txt || (echo 'tests/vectors.txt が古い。make vectors で作り直す' && false)
+
+# 以下は、tests/vectors.txt と同じ結果になるかを調べる。より多くの入力で調べるには、
+# build/test --vectors 回数 [種] の出力を標準入力に渡す
+
+# .NET SDK が要る
+test-csharp:
 	dotnet build csharp/tests -c Release --artifacts-path build/csharp -v q -nologo
-	dotnet build/csharp/bin/tests/release/tests.dll < build/vectors.txt
+	dotnet build/csharp/bin/tests/release/tests.dll < tests/vectors.txt
 
 # Node.js 22.18 以降が要る
-test-ts: build/test
-	build/test --vectors > build/vectors.txt
-	node ts/tests/test.ts < build/vectors.txt
+test-ts:
+	node ts/tests/test.ts < tests/vectors.txt
 
 # Lua 5.1、5.4、LuaJIT、Luau のうち、入っているものすべてで調べる
-test-lua: build/test
-	build/test --vectors > build/vectors.txt
-	python3 lua/tests/luau.py < build/vectors.txt > build/vectors.luau
-	for lua in lua5.1 lua5.4 luajit; do ! command -v $$lua >/dev/null || $$lua lua/tests/test.lua < build/vectors.txt || exit 1; done
+test-lua:
+	mkdir -p build
+	python3 lua/tests/luau.py < tests/vectors.txt > build/vectors.luau
+	for lua in lua5.1 lua5.4 luajit; do ! command -v $$lua >/dev/null || $$lua lua/tests/test.lua < tests/vectors.txt || exit 1; done
 	! command -v luau >/dev/null || luau lua/tests/test.lua
 
 # JDK 8 以降が要る。本体は Java 8 の文法でコンパイルできるかも調べる
-test-java: build/test
-	build/test --vectors > build/vectors.txt
+test-java:
 	javac -Xlint:all,-options -Werror --release 8 -d build/java8 java/Xase.java
 	javac -Xlint:all -Werror -d build/java java/Xase.java java/tests/XaseTest.java
-	java -cp build/java io.github.kirinakuni.xase.XaseTest < build/vectors.txt
+	java -cp build/java io.github.kirinakuni.xase.XaseTest < tests/vectors.txt
 
 # Gleam と Node.js が要る。JavaScript に出力したもので調べる
-test-gleam: build/test
-	build/test --vectors > build/vectors.txt
+test-gleam:
 	cd gleam && gleam build --target javascript
-	cd gleam && node test/vectors.mjs < ../build/vectors.txt
+	cd gleam && node test/vectors.mjs < ../tests/vectors.txt
 
 # x86-64 のアセンブリ版。C のテストと CLI のテストを、c/xase.c の代わりにリンクして回し、
 # 照合用の出力が C 版と1バイトも違わないことと、入力の外を読まないことを調べる
@@ -83,4 +96,4 @@ test-asm: build/test build/test-asm build/xase-asm build/guard-asm
 clean:
 	rm -rf build
 
-.PHONY: all test test-csharp test-ts test-lua test-java test-gleam test-asm clean
+.PHONY: all test vectors check-vectors test-csharp test-ts test-lua test-java test-gleam test-asm clean

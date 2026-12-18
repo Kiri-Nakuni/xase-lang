@@ -31,7 +31,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Java 実装のテスト。C の参照実装の結果(build/test --vectors)を標準入力から読み、照合する。
+ * Java 実装のテスト。C の参照実装の結果(tests/vectors.txt か build/test --vectors の出力)を標準入力から読み、照合する。
  * 入力の形式は c/tests/test.c を参照。
  */
 public final class XaseTest {

@@ -18,7 +18,7 @@
 // The full license texts prevail over this summary: LICENSE-MIT, LICENSE-APACHE, LICENSE-ZLIB.
 
 
-// Gleam 実装のテスト。JavaScript に出力したものを、C の参照実装の結果(build/test --vectors)と照合する。
+// Gleam 実装のテスト。JavaScript に出力したものを、C の参照実装の結果(tests/vectors.txt か build/test --vectors の出力)と照合する。
 // 入力の形式は c/tests/test.c を参照。gleam build --target javascript の後に、gleam/ で実行する。
 import { createInterface } from "node:readline";
 import * as xase from "../build/dev/javascript/xase/xase.mjs";

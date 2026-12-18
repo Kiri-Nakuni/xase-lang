@@ -12,13 +12,16 @@ Xase(phase と読む)は、ゲームの台詞や地の文を Markdown の原稿�
 - `gleam/`: Gleam の実装。JavaScript への出力でだけ確かめてあり、Erlang(BEAM)では未確認
 - `asm/`: 中核を x86-64 のアセンブリで手書きしたもの。`c/xase.c` の代わりにリンクして使う。Linux(System V 呼び出し規約)専用
 - `cli/`: `xase` コマンド
+- `tests/vectors.txt`: 照合用のベクトル。移植した実装が参照実装と同じ結果を返すかを、これで確かめる。形式は[仕様](docs/spec.md)の付録 B、文法は付録 A
 
 ```sh
 make
 make test
 ```
 
-`make test` には、AddressSanitizer を使える C コンパイラーと Python 3 が要ります。ほかの言語の実装は、C の参照実装と同じ結果になるかを調べます。`make test-csharp` には .NET SDK 10、`make test-ts` には Node.js 22.18 以降、`make test-lua` には Lua の処理系(入っているものすべてで調べます)、`make test-java` には JDK、`make test-gleam` には Gleam と Node.js が要ります。`make test-asm` は、x86-64 の Linux で、アセンブリ版に C と CLI のテストを回し、照合用の出力が C 版と同じことと、入力の外を読まないことを調べます。
+`make test` には、AddressSanitizer を使える C コンパイラーと Python 3 が要ります。ほかの言語の実装は、`tests/vectors.txt` と同じ結果になるかを調べます。`make test-csharp` には .NET SDK 10、`make test-ts` には Node.js 22.18 以降、`make test-lua` には Lua の処理系(入っているものすべてで調べます)、`make test-java` には JDK、`make test-gleam` には Gleam と Node.js が要ります。`make test-asm` は、x86-64 の Linux で、アセンブリ版に C と CLI のテストを回し、照合用の出力が C 版と同じことと、入力の外を読まないことを調べます。
+
+参照実装の解析結果を変えたら、`make vectors` で `tests/vectors.txt` を作り直します。`make test` は、このファイルが古くなっていないかも調べます。
 
 ## ライセンス
 
