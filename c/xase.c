@@ -457,40 +457,65 @@ static size_t newline(const char *s, size_t n, size_t i)
     return 0;
 }
 
-/* 行頭の予約記法なら true。 */
+/* s[i] が行の終わり(入力の終わり、LF、または LF が続く CR)なら true。line_end と同じ区切り方。 */
+static bool at_eol(const char *s, size_t n, size_t i)
+{
+    return i >= n || s[i] == '\n' || (s[i] == '\r' && i + 1 < n && s[i + 1] == '\n');
+}
+
+/* 行頭の予約記法なら true。行末を先に探さず、前から読みながら判定し、
+ * 答えが決まれば行の残りは読まない。長い行でも、ほとんどは数バイトで終わる。 */
 static bool reserved_line(const char *s, size_t n, size_t b)
 {
-    size_t next, e = line_end(s, n, b, &next), i = b, k, marks = 0;
+    size_t i = b, k, marks = 0, last;
     char c;
     bool same = true, table = true, bar = false, dash = false;
 
-    if (is_blank(s, b, e)) return false;
-    while (i < e && s[i] == ' ') i++;
+    for (k = b; !at_eol(s, n, k) && is_ws(s[k]); k++) {}
+    if (at_eol(s, n, k)) return false; /* 空白だけの行 */
+    while (s[i] == ' ') i++;
     if (i - b > 3 || s[i] == '\t') return true;
     c = s[i];
     if (c == '>' || c == '|') return true;
-    if (is_heading(s, b, e)) return true;
-    if ((c == '-' || c == '+' || c == '*') && (i + 1 == e || is_ws(s[i + 1])))
+    if (c == '#') {
+        for (k = i; k < n && s[k] == '#'; k++) {}
+        if (k - i <= 6 && (at_eol(s, n, k) || is_ws(s[k]))) return true;
+    }
+    if ((c == '-' || c == '+' || c == '*') && (at_eol(s, n, i + 1) || is_ws(s[i + 1])))
         return true;
-    if (is_digit(c)) {
-        for (k = i; k < e && is_digit(s[k]); k++) {}
-        if (k - i <= 9 && k < e && (s[k] == '.' || s[k] == ')') &&
-            (k + 1 == e || is_ws(s[k + 1])))
-            return true;
+    if (is_digit(c)) { /* 数字で始まる行は、水平線にも表にもならない */
+        for (k = i; k < n && is_digit(s[k]); k++) {}
+        return k - i <= 9 && k < n && (s[k] == '.' || s[k] == ')') &&
+               (at_eol(s, n, k + 1) || is_ws(s[k + 1]));
     }
-    if (e - i >= 3 && c == '~' && s[i + 1] == '~' && s[i + 2] == '~') return true;
+    if (c == '~' && i + 2 < n && s[i + 1] == '~' && s[i + 2] == '~') return true;
 
-    while (e > i && is_ws(s[e - 1])) e--;
-    for (k = i; k < e; k++) {
-        if (s[k] == c) marks++;
-        else if (!is_ws(s[k])) same = false;
-        if (s[k] == '|') bar = true;
-        else if (s[k] == '-') dash = true;
-        else if (s[k] != ':' && !is_ws(s[k])) table = false;
+    /* 水平線、下線式の見出し、表の区切り行。どれにもならないと分かれば打ち切る */
+    last = i; /* 最後の空白でない文字の次 */
+    for (k = i; (same || table) && !at_eol(s, n, k); k++) {
+        char d = s[k];
+        if (d == c) marks++;
+        else if (!is_ws(d)) same = false;
+        if (!is_ws(d)) last = k + 1;
+        if (d == '|') bar = true;
+        else if (d == '-') dash = true;
+        else if (d != ':' && !is_ws(d)) table = false;
     }
-    if (same && marks == e - i && (c == '=' || c == '-')) return true;
+    if (same && marks == last - i && (c == '=' || c == '-')) return true;
     if (same && marks >= 3 && (c == '*' || c == '-')) return true;
     return table && bar && dash;
+}
+
+/* 本文の解析で、普通の文字として読めないもの */
+static bool is_special(char c)
+{
+    switch (c) {
+    case '\n': case '\r': case '\\': case '*': case '^': case '{': case '}':
+    case '`': case '<': case '[': case ']':
+        return true;
+    default:
+        return false;
+    }
 }
 
 static void inline_init(inline_state *q)
@@ -856,9 +881,11 @@ static xase_status parse_frag(parser *P, frag *f, size_t *err)
         *err = i;
         len = newline(s, n, i);
         if (len) {
-            size_t k = i + len, e = line_end(s, n, k, &next);
-            if (next > e && is_blank(s, k, e)) return XASE_E_PAGE;
-            if (!f->up && k < n && is_blank(s, k, e)) return XASE_E_PAGE;
+            /* 次の行が空白だけなら、ページの中の空行。行末までは読まない。
+             * ページでは、最後の空白だけの行も認めない。 */
+            size_t k = i + len, j = k;
+            while (j < n && is_ws(s[j])) j++;
+            if (j < n ? newline(s, n, j) != 0 : !f->up && k < n) return XASE_E_PAGE;
             emit(P, XASE_BREAK, none(), off);
             i = k;
             if (i < n && reserved_line(s, n, i)) { *err = i; return XASE_E_RESERVED; }
@@ -971,10 +998,13 @@ static xase_status parse_frag(parser *P, frag *f, size_t *err)
         case '}':
             return XASE_E_BRACE;
 
-        default:
+        default: {
+            size_t k = i + 1; /* 続く普通の文字は、まとめて溜める */
             if (reserved_inline(s, n, i, &f->q)) return XASE_E_RESERVED;
-            emit_text(P, s + i, 1, off);
-            i++;
+            while (k < n && !is_special(s[k])) k++;
+            emit_text(P, s + i, k - i, off);
+            i = k;
+        }
         }
     }
     if (P->stopped) return XASE_OK;
