@@ -38,7 +38,21 @@ test-ts: build/test
 	build/test --vectors > build/vectors.txt
 	node ts/tests/test.ts < build/vectors.txt
 
+# Lua 5.1、5.4、LuaJIT、Luau のうち、入っているものすべてで調べる
+test-lua: build/test
+	build/test --vectors > build/vectors.txt
+	python3 lua/tests/luau.py < build/vectors.txt > build/vectors.luau
+	for lua in lua5.1 lua5.4 luajit; do ! command -v $$lua >/dev/null || $$lua lua/tests/test.lua < build/vectors.txt || exit 1; done
+	! command -v luau >/dev/null || luau lua/tests/test.lua
+
+# JDK 8 以降が要る。本体は Java 8 の文法でコンパイルできるかも調べる
+test-java: build/test
+	build/test --vectors > build/vectors.txt
+	javac -Xlint:all,-options -Werror --release 8 -d build/java8 java/Xase.java
+	javac -Xlint:all -Werror -d build/java java/Xase.java java/tests/XaseTest.java
+	java -cp build/java io.github.kirinakuni.xase.XaseTest < build/vectors.txt
+
 clean:
 	rm -rf build
 
-.PHONY: all test test-csharp test-ts clean
+.PHONY: all test test-csharp test-ts test-lua test-java clean

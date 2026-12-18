@@ -359,3 +359,103 @@ export function render(source: string, key: string, player: string): HTMLElement
 - `Scenario` は読み込むたびに原稿全体を調べます。実際のゲームでは、一度作ったものを使い回してください。
 - 1ページを解析している間、同じ変数には同じ値を返してください。
 - 検査、tangle、tie はできません。`xase` コマンドを使ってください。
+
+## Lua から使う
+
+`lua/xase.lua` をプロジェクトに入れます。Lua 5.1 から 5.4、LuaJIT、Luau(Roblox)で動きます。Roblox では、中身を ModuleScript に貼り付けて `require` してください。
+
+次の例は、tangle の出力からキーを探し、ページごとに文字列を作ります。ルビは括弧で表します。
+
+```lua
+local xase = require("xase")
+
+-- source は tangle の出力
+local function pages(source, key, player)
+  local scenario, err, line = xase.load(source)
+  if not scenario then error("原稿の誤り: " .. err .. "(" .. line .. "行目)") end
+  local body = scenario:get(key)
+  if body == nil then return {} end -- 未執筆
+
+  -- 変数の値を返す。プレイヤーの入力は literal で渡す。
+  local function lookup(name)
+    if name == "name" then return { literal = player } end
+    return nil
+  end
+
+  local result = {}
+  for _, page in ipairs(xase.split_pages(body)) do
+    local events, code, offset = xase.parse_page(page, lookup)
+    if not events then error("本文の誤り: " .. code .. "(" .. offset .. "バイト目)") end
+    local out = {}
+    for _, e in ipairs(events) do
+      if e.type == "text" then out[#out + 1] = e.text
+      elseif e.type == "var" then out[#out + 1] = "{" .. e.text .. "}"
+      elseif e.type == "break" then out[#out + 1] = "\n"
+      elseif e.type == "ruby-reading" then out[#out + 1] = "("
+      elseif e.type == "ruby-next" or e.type == "ruby-end" then out[#out + 1] = ")"
+      end
+    end
+    result[#result + 1] = table.concat(out)
+  end
+  return result
+end
+```
+
+- 誤りがあると、`xase.load` と `xase.parse_page` は `nil`、誤りの種類、位置を返します。例外は投げません。
+- 位置はバイト単位で、1 から数えます。`string.sub` にそのまま使えます。
+- 1ページを解析している間、同じ変数には同じ値を返してください。
+- 検査、tangle、tie はできません。`xase` コマンドを使ってください。
+
+## Java から使う
+
+`java/Xase.java` をプロジェクトに入れます。Java 8 以降で動くので、Android や libGDX でも使えます。パッケージは `io.github.kirinakuni.xase` です。別のパッケージに置くときは、ファイル先頭の `package` を書き換えてください。
+
+次の例は、tangle の出力からキーを探し、ページごとに文字列を作ります。ルビは括弧で表します。
+
+```java
+import io.github.kirinakuni.xase.Xase;
+import java.util.ArrayList;
+import java.util.List;
+
+public final class Dialogue {
+    private final Xase.Scenario scenario;
+    private final String player;
+
+    // source は tangle の出力
+    public Dialogue(String source, String player) {
+        this.scenario = Xase.Scenario.load(source);
+        this.player = player;
+    }
+
+    // 変数の値を返す。プレイヤーの入力は literal で渡す。
+    private Xase.Value lookup(String name) {
+        return name.equals("name") ? Xase.Value.literal(player) : null;
+    }
+
+    public List<String> pages(String key) {
+        List<String> pages = new ArrayList<>();
+        String body = scenario.get(key);
+        if (body == null) return pages; // 未執筆
+        for (String page : Xase.splitPages(body)) {
+            StringBuilder sb = new StringBuilder();
+            for (Xase.Event e : Xase.parsePage(page, this::lookup)) {
+                switch (e.type()) {
+                    case TEXT: sb.append(e.text()); break;
+                    case VAR: sb.append('{').append(e.text()).append('}'); break;
+                    case BREAK: sb.append('\n'); break;
+                    case RUBY_READING: sb.append('('); break;
+                    case RUBY_NEXT:
+                    case RUBY_END: sb.append(')'); break;
+                    default: break;
+                }
+            }
+            pages.add(sb.toString());
+        }
+        return pages;
+    }
+}
+```
+
+- 原稿や本文に誤りがあると `Xase.XaseException` が投げられます。
+- 1ページを解析している間、同じ変数には同じ値を返してください。
+- 検査、tangle、tie はできません。`xase` コマンドを使ってください。
