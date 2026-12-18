@@ -1,0 +1,8 @@
+name = "xase"
+version = "0.2.0"
+description = "Xase: ゲームの台詞を Markdown の原稿に書き、キーで引く言語"
+licences = ["MIT", "Apache-2.0", "Zlib"]
+repository = { type = "github", user = "Kiri-Nakuni", repo = "xase-lang", path = "gleam" }
+
+[dependencies]
+gleam_stdlib = ">= 0.44.0 and < 2.0.0"

@@ -52,7 +52,13 @@ test-java: build/test
 	javac -Xlint:all -Werror -d build/java java/Xase.java java/tests/XaseTest.java
 	java -cp build/java io.github.kirinakuni.xase.XaseTest < build/vectors.txt
 
+# Gleam と Node.js が要る。JavaScript に出力したもので調べる
+test-gleam: build/test
+	build/test --vectors > build/vectors.txt
+	cd gleam && gleam build --target javascript
+	cd gleam && node test/vectors.mjs < ../build/vectors.txt
+
 clean:
 	rm -rf build
 
-.PHONY: all test test-csharp test-ts test-lua test-java clean
+.PHONY: all test test-csharp test-ts test-lua test-java test-gleam clean

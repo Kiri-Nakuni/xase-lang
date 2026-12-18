@@ -459,3 +459,60 @@ public final class Dialogue {
 - 原稿や本文に誤りがあると `Xase.XaseException` が投げられます。
 - 1ページを解析している間、同じ変数には同じ値を返してください。
 - 検査、tangle、tie はできません。`xase` コマンドを使ってください。
+
+## Gleam から使う
+
+`gleam/` が Gleam のパッケージです。依存は `gleam_stdlib` だけです。Erlang(BEAM)と JavaScript のどちらにも出力できるように書いてありますが、確かめたのは JavaScript への出力だけです。
+
+次の例は、tangle の出力からキーを探し、ページごとに文字列を作ります。ルビは括弧で表します。
+
+```gleam
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
+import xase
+
+/// source は tangle の出力
+pub fn pages(source: String, key: String, player: String) -> List(String) {
+  // 変数の値を返す。プレイヤーの入力は Literal で渡す。
+  let lookup = fn(name) -> Option(xase.Value) {
+    case name {
+      "name" -> Some(xase.Literal(player))
+      _ -> None
+    }
+  }
+  let body = {
+    use scenario <- result.try(result.replace_error(xase.load(source), Nil))
+    xase.get(scenario, key)
+  }
+  case body {
+    Error(Nil) -> []
+    Ok(body) -> {
+      use page <- list.map(xase.split_pages(body))
+      case xase.parse_page(page, lookup) {
+        Error(_) -> ""
+        Ok(events) ->
+          events
+          |> list.map(fn(e) {
+            case e.kind {
+              xase.Text -> e.text
+              xase.Var -> "{" <> e.text <> "}"
+              xase.Break -> "\n"
+              xase.RubyReading -> "("
+              xase.RubyNext | xase.RubyEnd -> ")"
+              _ -> ""
+            }
+          })
+          |> string.concat
+      }
+    }
+  }
+}
+```
+
+- 誤りは `Result` で返します。原稿の誤りは `SourceError`(行番号つき)、本文の誤りは `PageError`(バイト単位の位置つき)です。
+- 位置は、出力先によらずバイト単位で、0 から数えます。
+- 1ページを解析している間、同じ変数には同じ値を返してください。
+- 2行ほどのページの解析に、JavaScript への出力で約 0.4 ミリ秒かかります。ほかの言語の実装より遅いので、1フレームに何ページも解析する使い方には向きません。
+- 検査、tangle、tie はできません。`xase` コマンドを使ってください。

@@ -9,6 +9,7 @@ Xase(phase と読む)は、ゲームの台詞や地の文を Markdown の原稿�
 - `ts/`: TypeScript の実装。依存パッケージなしの1ファイル
 - `lua/`: Lua の実装。Lua 5.1〜5.4、LuaJIT、Luau で動く1ファイル
 - `java/`: Java の実装。Java 8 以降で動く1ファイル
+- `gleam/`: Gleam の実装。JavaScript への出力でだけ確かめてあり、Erlang(BEAM)では未確認
 - `cli/`: `xase` コマンド
 
 ```sh
@@ -16,7 +17,7 @@ make
 make test
 ```
 
-`make test` には、AddressSanitizer を使える C コンパイラーと Python 3 が要ります。ほかの言語の実装は、C の参照実装と同じ結果になるかを調べます。`make test-csharp` には .NET SDK 10、`make test-ts` には Node.js 22.18 以降、`make test-lua` には Lua の処理系(入っているものすべてで調べます)、`make test-java` には JDK が要ります。
+`make test` には、AddressSanitizer を使える C コンパイラーと Python 3 が要ります。ほかの言語の実装は、C の参照実装と同じ結果になるかを調べます。`make test-csharp` には .NET SDK 10、`make test-ts` には Node.js 22.18 以降、`make test-lua` には Lua の処理系(入っているものすべてで調べます)、`make test-java` には JDK、`make test-gleam` には Gleam と Node.js が要ります。
 
 ## ライセンス
 
