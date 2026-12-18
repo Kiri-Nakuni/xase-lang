@@ -10,6 +10,7 @@ Xase(phase と読む)は、ゲームの台詞や地の文を Markdown の原稿�
 - `lua/`: Lua の実装。Lua 5.1〜5.4、LuaJIT、Luau で動く1ファイル
 - `java/`: Java の実装。Java 8 以降で動く1ファイル
 - `gleam/`: Gleam の実装。JavaScript への出力でだけ確かめてあり、Erlang(BEAM)では未確認
+- `asm/`: 中核を x86-64 のアセンブリで手書きしたもの。`c/xase.c` の代わりにリンクして使う。Linux(System V 呼び出し規約)専用
 - `cli/`: `xase` コマンド
 
 ```sh
@@ -17,7 +18,7 @@ make
 make test
 ```
 
-`make test` には、AddressSanitizer を使える C コンパイラーと Python 3 が要ります。ほかの言語の実装は、C の参照実装と同じ結果になるかを調べます。`make test-csharp` には .NET SDK 10、`make test-ts` には Node.js 22.18 以降、`make test-lua` には Lua の処理系(入っているものすべてで調べます)、`make test-java` には JDK、`make test-gleam` には Gleam と Node.js が要ります。
+`make test` には、AddressSanitizer を使える C コンパイラーと Python 3 が要ります。ほかの言語の実装は、C の参照実装と同じ結果になるかを調べます。`make test-csharp` には .NET SDK 10、`make test-ts` には Node.js 22.18 以降、`make test-lua` には Lua の処理系(入っているものすべてで調べます)、`make test-java` には JDK、`make test-gleam` には Gleam と Node.js が要ります。`make test-asm` は、x86-64 の Linux で、アセンブリ版に C と CLI のテストを回し、照合用の出力が C 版と同じことと、入力の外を読まないことを調べます。
 
 ## ライセンス
 

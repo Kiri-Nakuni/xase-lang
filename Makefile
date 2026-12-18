@@ -58,7 +58,29 @@ test-gleam: build/test
 	cd gleam && gleam build --target javascript
 	cd gleam && node test/vectors.mjs < ../build/vectors.txt
 
+# x86-64 のアセンブリ版。C のテストと CLI のテストを、c/xase.c の代わりにリンクして回し、
+# 照合用の出力が C 版と1バイトも違わないことと、入力の外を読まないことを調べる
+build/xase-asm.o: asm/xase_x86_64.S | build
+	$(CC) -c asm/xase_x86_64.S -o $@
+
+build/test-asm: c/tests/test.c c/xase.h build/xase-asm.o
+	$(CC) $(WARN) -g -O1 c/tests/test.c build/xase-asm.o -o $@
+
+build/xase-asm: cli/main.c c/xase.h build/xase-asm.o
+	$(CC) $(WARN) -O2 cli/main.c build/xase-asm.o -o $@
+
+build/guard-asm: asm/tests/guard.c c/xase.h build/xase-asm.o
+	$(CC) $(WARN) -g -O1 asm/tests/guard.c build/xase-asm.o -o $@
+
+test-asm: build/test build/test-asm build/xase-asm build/guard-asm
+	build/test-asm
+	build/test --vectors 300000 > build/vectors.txt
+	build/test-asm --vectors 300000 > build/vectors-asm.txt
+	cmp build/vectors.txt build/vectors-asm.txt
+	python3 cli/tests/cli.py build/xase-asm
+	build/guard-asm
+
 clean:
 	rm -rf build
 
-.PHONY: all test test-csharp test-ts test-lua test-java test-gleam clean
+.PHONY: all test test-csharp test-ts test-lua test-java test-gleam test-asm clean
